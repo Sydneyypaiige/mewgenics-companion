@@ -107,3 +107,55 @@ function optimize(room,metric,limit,budget){
   for(let node=best;node.piece;node=node.prev) picks.push(node.piece)
   return picks
 }
+
+let importedFile=null
+const openSave=async file=>{
+  const SQL=await initSqlJs({locateFile:x=>'vendor/'+x})
+  return new SQL.Database(new Uint8Array(await file.arrayBuffer()))
+}
+async function importSave(){
+  const file=this.files[0]
+  if(!file) return
+  this.value=''
+  this.disabled=true
+  $('status').textContent='Reading locally…'
+  let db
+  try{
+    db=await openSave(file)
+    const rows=db.exec('SELECT key,data FROM furniture')[0]?.values||[]
+    const count=db.exec('SELECT COUNT(*) FROM cats')[0].values[0][0]
+    const pieces=[]
+    for(const [id,b] of rows){
+      try{pieces.push({id,...decode(b)})}catch{}
+    }
+    importedFile=file
+    items=pieces
+    manualClasses.clear()
+    classSaveKey='mewgenics.classes.v1:'+file.name
+    draft=null
+    history=[]
+    selected=null
+    for(const key of ['result','memorial','designerRooms','detailbody']) $(key).replaceChildren()
+    $('detail').close()
+    $('catRoom').replaceChildren(new Option('All rooms',''))
+    try{loadColony(db)}catch(error){
+      houseCats=[]
+      family.clear()
+      $('catStatus').textContent='Household decode error: '+error.message
+      drawCats()
+    }
+    refreshTools()
+    $('status').textContent=items.length+' furniture placements decoded · '+(rows.length-items.length)+' unreadable · '+count+' historical/all cat records'
+    const rooms=[...new Set(items.map(f=>f.room))].sort()
+    $('room').replaceChildren(new Option('All rooms',''),...rooms.map(r=>new Option(r,r)))
+    $('target').replaceChildren(...rooms.filter(r=>r!=='Unassigned').map(r=>new Option(r,r)))
+    render()
+    guideView()
+    if(!$('designer').hidden)drawDesigner()
+  }catch(error){
+    $('status').textContent='Import error: '+error.message+(importedFile?' · Previous import retained.':'')
+  }finally{
+    db?.close()
+    this.disabled=false
+  }
+}

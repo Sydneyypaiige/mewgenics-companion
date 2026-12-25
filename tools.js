@@ -1,9 +1,10 @@
 const byId=id=>houseCats.find(c=>c.id===id)
-const labelFor=id=>(byId(id)?.name||'Cat')+' #'+id
+const labelFor=id=>(byId(id)?.name||pastNames.get(id)||'Cat')+' #'+id
 const parents=id=>family.get(id)?.parents||[]
 const mutationKey=m=>m.part+' '+m.id
 const party=new Set()
 function refreshTools(){
+  pastNames.clear()
   party.clear()
   $('logRun').reset()
   $('journalStatus').textContent=''
@@ -207,3 +208,37 @@ $('priority').append(...metrics.map(k=>new Option(k,k)))
 for(const key of ['priority','missing','kind','query']) $(key).oninput=()=>{pageSize=40;guideView()}
 $('reloadGuide').onclick=()=>{if(!catalog.size)sync();loadGuide()}
 $('more').onclick=()=>{pageSize+=40;guideView()}
+
+// Scan on demand so normal household imports do not decompress every past cat.
+const pastNames=new Map()
+$('scan').onclick=async()=>{
+  const root=$('memorial'),file=importedFile
+  if(!file){root.textContent='Import a save first.';return}
+  $('scan').disabled=true
+  root.textContent='Checking records…'
+  let db,stmt,skipped=0,total=0
+  const deaths=[]
+  try{
+    db=await openSave(file)
+    stmt=db.prepare('SELECT key,data FROM cats')
+    while(stmt.step()){
+      if(++total%100===0) await new Promise(resolve=>setTimeout(resolve,0))
+      if(file!==importedFile) return
+      const [id,raw]=stmt.get()
+      try{
+        const b=unpackCat(raw),v=new DataView(b.buffer)
+        const n=Number(v.getBigUint64(12,true))
+        if(n>256) throw Error()
+        const p=20+2*n
+        const flags=v.getUint32(p+16+Number(v.getBigUint64(p,true)),true)
+        const name=new TextDecoder('utf-16le').decode(b.subarray(20,p))
+        if(name) pastNames.set(id,name)
+        if(flags&32) deaths.push(labelFor(id)+(flags&262144?' · battle':flags&1024?' · old age':''))
+      }catch{skipped++}
+    }
+    if(file!==importedFile) return
+    root.textContent=deaths.length+' death flags · '+skipped+' unreadable records'
+    for(const death of deaths) add(root,'p',death)
+  }catch{if(file===importedFile) root.textContent='Historical scan failed.'}
+  finally{stmt?.free();db?.close();$('scan').disabled=false}
+}

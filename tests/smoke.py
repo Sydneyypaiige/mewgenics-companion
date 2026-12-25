@@ -77,6 +77,9 @@ with sync_playwright() as pw:
     page.locator('#comparison button').first.click()
     assert 'No shared ancestry' in page.inner_text('#comparison')
     tab('Adventures')
+    page.click('#party summary')
+    page.click('#scan')
+    page.wait_for_function("document.querySelector('#memorial').textContent.includes('0 death flags')")
     page.click('#suggest')
     page.fill('[name=location]','Test room')
     page.fill('[name=outcome]','Won')
@@ -101,7 +104,7 @@ with sync_playwright() as pw:
           return optimize('Attic','comfort',3,4).map(f=>f.code)
         }""")==['chair','chair']
     tab('Guide')
-    page.click('#reloadGuide')
+    page.wait_for_function("document.querySelector('#guideStatus').textContent.includes('records loaded')")
     page.wait_for_selector('#reloadGuide:enabled')
     print(page.inner_text('#guideStatus'))
     page.fill('#query','Putrefy' if os.getenv('CATALOG_DIR') else 'Test effect')
