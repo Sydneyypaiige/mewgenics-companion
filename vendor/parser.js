@@ -21,59 +21,14 @@ var Parser = (() => {
   var entry_exports = {};
   __export(entry_exports, {
     buildAbilitySlots: () => buildAbilitySlots,
-    detectNameEndAndSex: () => detectNameEndAndSex,
     findBirthdayInfo: () => findBirthdayInfo,
-    findPrimaryAbilityRun: () => findPrimaryAbilityRun,
-    findStats: () => findStats,
-    mutationCount: () => mutationCount,
     parseEquipmentSlots: () => parseEquipmentSlots,
-    parseMutationTable: () => parseMutationTable,
-    parseU64Run: () => parseU64Run,
-    parseU64TierEntries: () => parseU64TierEntries,
-    readCurrentDay: () => readCurrentDay,
-    readStatusFlags: () => readStatusFlags
+    readCurrentDay: () => readCurrentDay
   });
-
-  // types/save.ts
-  var SEX_MAP = {
-    0: "Male",
-    1: "Female",
-    2: "Ditto"
-  };
-  function arrayToStats(arr) {
-    return {
-      str: arr[0] ?? 1,
-      dex: arr[1] ?? 1,
-      con: arr[2] ?? 1,
-      int: arr[3] ?? 1,
-      spd: arr[4] ?? 1,
-      cha: arr[5] ?? 1,
-      luck: arr[6] ?? 1
-    };
-  }
-  var MUT_SLOT_INFO = {
-    1: { label: "Body", category: "body" },
-    2: { label: "Head", category: "head" },
-    3: { label: "Tail", category: "tail" },
-    4: { label: "RearLeg_L", category: "legs" },
-    5: { label: "RearLeg_R", category: "legs" },
-    6: { label: "FrontLeg_L", category: "legs" },
-    7: { label: "FrontLeg_R", category: "legs" },
-    8: { label: "Eye_L", category: "eyes" },
-    9: { label: "Eye_R", category: "eyes" },
-    10: { label: "Brow_L", category: "eyebrows" },
-    11: { label: "Brow_R", category: "eyebrows" },
-    12: { label: "Ear_L", category: "ears" },
-    13: { label: "Ear_R", category: "ears" },
-    14: { label: "Mouth", category: "mouth" }
-  };
 
   // utils/binary.ts
   var decoder = new TextDecoder("utf-16le");
   var asciiDecoder = new TextDecoder("ascii");
-  function u16LE(buf, off) {
-    return buf[off] | buf[off + 1] << 8;
-  }
   function u32LE(buf, off) {
     return (buf[off] | buf[off + 1] << 8 | buf[off + 2] << 16 | buf[off + 3] << 24 >>> 0) >>> 0;
   }
@@ -85,14 +40,6 @@ var Parser = (() => {
   function i64LE(buf, off) {
     const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     return view.getBigInt64(off, true);
-  }
-  function f32LE(buf, off) {
-    const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-    return view.getFloat32(off, true);
-  }
-  function readUtf16LE(buf, off, codeUnits) {
-    const slice = buf.slice(off, off + codeUnits * 2);
-    return decoder.decode(slice).replace(/\0+$/, "");
   }
   function readAscii(buf, off, len) {
     const slice = buf.slice(off, off + len);
@@ -127,124 +74,47 @@ var Parser = (() => {
     return -1;
   }
 
-  // utils/parse/stats.ts
-  function readLevelBonuses(view, off, n) {
-    if (off + 28 > n) return null;
-    const vals = [];
-    for (let i = 0; i < 7; i++) {
-      const v = view.getInt32(off + i * 4, true);
-      if (v < -10 || v > 50) return null;
-      vals.push(v);
-    }
-    return {
-      str: vals[0],
-      dex: vals[1],
-      con: vals[2],
-      int: vals[3],
-      spd: vals[4],
-      cha: vals[5],
-      luck: vals[6]
-    };
-  }
-  function hasCombatState(dec, statsOff) {
-    const csOff = statsOff + 84;
-    if (csOff + 13 > dec.length) return false;
-    const statusLen = u32LE(dec, csOff);
-    const statusLenHi = u32LE(dec, csOff + 4);
-    if (statusLenHi !== 0 || statusLen === 0 || statusLen > 64) return false;
-    const strStart = csOff + 8;
-    if (strStart + statusLen + 4 > dec.length) return false;
-    for (let i = 0; i < statusLen; i++) {
-      const c = dec[strStart + i];
-      if (c < 32 || c >= 127) return false;
-    }
-    return true;
-  }
-  function findStats(dec, expectedOff = 460, window = 320) {
+  // utils/parse/birthday.ts
+  function findBirthdayInfo(dec, currentDay) {
     const n = dec.length;
-    if (n < 28) return { stats: null, levelBonuses: null, offset: null };
-    const view = new DataView(dec.buffer, dec.byteOffset, dec.byteLength);
-    const candidates = [];
-    const lo = Math.max(0, expectedOff - window);
-    const hi = Math.min(n - 28, expectedOff + window);
-    for (let off = lo; off <= hi; off++) {
-      let valid = true;
-      const vals = [];
-      for (let i = 0; i < 7; i++) {
-        const v = view.getInt32(off + i * 4, true);
-        if (v < 1 || v > 10) {
-          valid = false;
-          break;
-        }
-        vals.push(v);
-      }
-      if (!valid) continue;
-      const dist = Math.abs(off - expectedOff);
-      const s = vals.reduce((a, b) => a + b, 0);
-      const score = 1e3 - dist + s * 0.1;
-      candidates.push({ off, vals, score });
+    if (n < 64) return { className: "", level: null, levelOffset: null, birthdayDay: null, birthdayOffset: null };
+    const AGE_CAP = 5e5;
+    function accept(bday) {
+      if (currentDay == null) return true;
+      const age = currentDay - bday;
+      return age >= 0 && age <= AGE_CAP;
     }
-    if (candidates.length === 0) return { stats: null, levelBonuses: null, offset: null };
-    candidates.sort((a, b) => b.score - a.score);
-    let best = candidates[0];
-    if (!hasCombatState(dec, best.off)) {
-      const withCombat = candidates.find((c) => hasCombatState(dec, c.off));
-      if (!withCombat) return { stats: null, levelBonuses: null, offset: null };
-      best = withCombat;
-    }
-    const levelBonuses = readLevelBonuses(view, best.off + 28, n);
-    return { stats: arrayToStats(best.vals), levelBonuses, offset: best.off };
-  }
-
-  // utils/parse/catMeta.ts
-  function detectNameEndAndSex(dec) {
-    let best = null;
-    for (const offLen of [12, 16]) {
-      if (offLen + 4 > dec.length) continue;
-      const nl = u32LE(dec, offLen);
-      if (nl > 128) continue;
-      const start = 20;
-      const end = start + nl * 2;
-      if (end > dec.length) continue;
-      const name = readUtf16LE(dec, start, nl);
-      let sex = "Unknown";
-      let score = 0;
-      const offA = end + 8;
-      const offB = end + 12;
-      if (offB + 2 <= dec.length) {
-        const a = u16LE(dec, offA);
-        const b = u16LE(dec, offB);
-        if (a === b && a in SEX_MAP) {
-          sex = SEX_MAP[a];
-          score += 4;
-        } else if (a in SEX_MAP || b in SEX_MAP) {
-          sex = SEX_MAP[a] ?? SEX_MAP[b] ?? "Unknown";
-          score += 2;
+    function scanRange(start, end) {
+      let best = null;
+      for (let off = start; off < Math.max(start, end - 8); off++) {
+        if (off + 8 > n) break;
+        const ln = Number(u64LE(dec, off));
+        if (ln < 3 || ln > 64) continue;
+        const strOff = off + 8;
+        const strEnd = strOff + ln;
+        const bdayOff = strEnd + 12;
+        if (bdayOff + 16 > n) continue;
+        if (!isAsciiIdent(dec, strOff, ln)) continue;
+        const bday = Number(i64LE(dec, bdayOff));
+        const sentinel = i64LE(dec, bdayOff + 8);
+        if (sentinel !== -1n) continue;
+        if (!accept(bday)) continue;
+        const cls = readAscii(dec, strOff, ln);
+        const levelOffset = strEnd;
+        const level = strEnd + 4 <= n ? u32LE(dec, levelOffset) : null;
+        const cand = { className: cls, level: level ?? null, levelOffset, birthdayDay: bday, birthdayOffset: bdayOff };
+        if (best === null || bdayOff > best.birthdayOffset) {
+          best = cand;
         }
       }
-      if (name) score += 1;
-      if (best === null || score > best.score) {
-        best = { score, nameLen: nl, nameEndRaw: end, name, sex };
-      }
+      return best;
     }
-    if (!best) {
-      return { nameLen: 0, nameEndRaw: 20, name: "", sex: "Unknown" };
-    }
-    return { nameLen: best.nameLen, nameEndRaw: best.nameEndRaw, name: best.name, sex: best.sex };
-  }
-  function readStatusFlags(dec, nameEndRaw) {
-    const flagsOff = nameEndRaw + 16;
-    if (flagsOff + 2 > dec.length) {
-      return { raw: -1, offset: flagsOff, retired: false, dead: false, donated: false };
-    }
-    const flags = u16LE(dec, flagsOff);
-    return {
-      raw: flags,
-      offset: flagsOff,
-      retired: !!(flags & 2),
-      dead: !!(flags & 32),
-      donated: !!(flags & 16384)
-    };
+    const tail = 2048;
+    const found = scanRange(Math.max(0, n - tail), n);
+    if (found) return found;
+    const full = scanRange(0, n);
+    if (full) return full;
+    return { className: "", level: null, levelOffset: null, birthdayDay: null, birthdayOffset: null };
   }
 
   // utils/parse/abilities.ts
@@ -338,111 +208,6 @@ var Parser = (() => {
       });
     }
     return slots;
-  }
-
-  // utils/parse/birthday.ts
-  function findBirthdayInfo(dec, currentDay) {
-    const n = dec.length;
-    if (n < 64) return { className: "", level: null, levelOffset: null, birthdayDay: null, birthdayOffset: null };
-    const AGE_CAP = 5e5;
-    function accept(bday) {
-      if (currentDay == null) return true;
-      const age = currentDay - bday;
-      return age >= 0 && age <= AGE_CAP;
-    }
-    function scanRange(start, end) {
-      let best = null;
-      for (let off = start; off < Math.max(start, end - 8); off++) {
-        if (off + 8 > n) break;
-        const ln = Number(u64LE(dec, off));
-        if (ln < 3 || ln > 64) continue;
-        const strOff = off + 8;
-        const strEnd = strOff + ln;
-        const bdayOff = strEnd + 12;
-        if (bdayOff + 16 > n) continue;
-        if (!isAsciiIdent(dec, strOff, ln)) continue;
-        const bday = Number(i64LE(dec, bdayOff));
-        const sentinel = i64LE(dec, bdayOff + 8);
-        if (sentinel !== -1n) continue;
-        if (!accept(bday)) continue;
-        const cls = readAscii(dec, strOff, ln);
-        const levelOffset = strEnd;
-        const level = strEnd + 4 <= n ? u32LE(dec, levelOffset) : null;
-        const cand = { className: cls, level: level ?? null, levelOffset, birthdayDay: bday, birthdayOffset: bdayOff };
-        if (best === null || bdayOff > best.birthdayOffset) {
-          best = cand;
-        }
-      }
-      return best;
-    }
-    const tail = 2048;
-    const found = scanRange(Math.max(0, n - tail), n);
-    if (found) return found;
-    const full = scanRange(0, n);
-    if (full) return full;
-    return { className: "", level: null, levelOffset: null, birthdayDay: null, birthdayOffset: null };
-  }
-
-  // utils/parse/mutations.ts
-  var MUT_TABLE_SIZE = 16 + 14 * 20;
-  function findMutationTable(dec) {
-    const n = dec.length;
-    if (n < MUT_TABLE_SIZE) return null;
-    let bestScore = -1;
-    let bestOff = null;
-    for (let base = 0; base <= n - MUT_TABLE_SIZE; base++) {
-      const s = f32LE(dec, base);
-      const coat = u32LE(dec, base + 4);
-      const t1 = u32LE(dec, base + 8);
-      const t2 = u32LE(dec, base + 12);
-      if (s < 0.05 || s > 20) continue;
-      if (coat === 0 || coat > 2e4) continue;
-      if (t1 > 500) continue;
-      if (t2 !== 4294967295 && t2 > 5e3) continue;
-      let ok = 0;
-      for (let i = 0; i < 14; i++) {
-        const off = base + 16 + i * 20;
-        const c = u32LE(dec, off + 4);
-        if (c === coat || c === 0) ok++;
-      }
-      if (ok < 10) continue;
-      const score = ok * 1e3 + base;
-      if (score > bestScore) {
-        bestScore = score;
-        bestOff = base;
-      }
-    }
-    return bestOff;
-  }
-  function parseMutationTable(dec) {
-    const base = findMutationTable(dec);
-    if (base === null) {
-      return { baseOffset: null, coatId: null, coatOffset: null, slots: [] };
-    }
-    const coatOff = base + 4;
-    const coatId = u32LE(dec, coatOff);
-    const slots = [];
-    for (let i = 0; i < 14; i++) {
-      const off = base + 16 + i * 20;
-      const slotIndex = i + 1;
-      const info = MUT_SLOT_INFO[slotIndex];
-      slots.push({
-        slotIndex,
-        label: info.label,
-        category: info.category,
-        slotId: u32LE(dec, off),
-        offset: off
-      });
-    }
-    return { baseOffset: base, coatId, coatOffset: coatOff, slots };
-  }
-  function mutationCount(coatId, slots) {
-    let c = 0;
-    if (coatId !== null && coatId >= 300) c++;
-    for (const s of slots) {
-      if (s.slotId >= 300) c++;
-    }
-    return c;
   }
 
   // utils/parse/equipment.ts
