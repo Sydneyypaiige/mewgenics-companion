@@ -179,7 +179,7 @@ function guideView(){
   const metric=$('priority').value, missing=$('missing').checked
   const stock=new Map()
   for(const f of items){
-    const key=f.code.toLowerCase()
+    const key=baseCode(f)
     stock.set(key,1+(stock.get(key)||0))
   }
   const list=missing||metric?[]:[...references.values()]

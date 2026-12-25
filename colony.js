@@ -72,4 +72,38 @@ function describe(root,c){
   for(const m of c.mutations) add(root,'p',lookup('mutation',m.part+' '+m.id))
   if(!c.abilities.length || !c.gear) add(root,'small','Some ability or equipment slots unavailable.')
 }
-function lookup(kind,id){return id}
+
+function baseCode(f){return f.code.toLowerCase().replace(/(?:_plus\d+)+$/,'')}
+function variant(f){
+  const suffix=f.code.slice(baseCode(f).length)
+  return (f.rarity===2?'Rare (inferred)':f.rarity===0?'Standard':'Unknown rarity')+suffix
+}
+function footprint(f){
+  const rows=entry(f)?.shape_matrix
+  return Array.isArray(rows)?(rows.join('').match(/[12]/g)||[]).length:0
+}
+// 0/1 knapsack over physical copies. Descending counts prevent reusing a copy.
+function optimize(room,metric,limit,budget){
+  const pool=items.filter(f=>score(f,metric)>0)
+    .sort((a,b)=>score(b,metric)-score(a,metric)||Number(b.room===room)-Number(a.room===room))
+  if(!budget) return pool.slice(0,limit)
+  const rows=Array.from({length:Math.min(limit,budget,pool.length)+1},()=>new Map())
+  let best={points:0,cost:0}
+  rows[0].set(0,best)
+  for(const piece of pool){
+    const size=footprint(piece)
+    if(!size||size>budget) continue
+    for(let n=rows.length-1;n>0;n--){
+      for(const prev of rows[n-1].values()){
+        const cost=prev.cost+size,points=prev.points+score(piece,metric)
+        if(cost>budget || (rows[n].get(cost)?.points??0)>=points) continue
+        const node={cost,points,piece,prev}
+        rows[n].set(cost,node)
+        if(points>best.points || (points===best.points&&cost<best.cost)) best=node
+      }
+    }
+  }
+  const picks=[]
+  for(let node=best;node.piece;node=node.prev) picks.push(node.piece)
+  return picks
+}
